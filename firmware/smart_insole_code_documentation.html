@@ -1,0 +1,565 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<title>Smart Insole v1 — 코드 문서</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: 'Apple SD Gothic Neo', 'Noto Sans KR', sans-serif;
+    font-size: 13px;
+    line-height: 1.7;
+    color: #1a1a1a;
+    background: #fff;
+    padding: 40px 60px;
+    max-width: 960px;
+    margin: 0 auto;
+  }
+  h1 { font-size: 22px; font-weight: 700; margin-bottom: 4px; color: #0f172a; }
+  h2 { font-size: 16px; font-weight: 700; margin: 32px 0 10px; color: #1e40af; border-bottom: 2px solid #1e40af; padding-bottom: 4px; }
+  h3 { font-size: 13px; font-weight: 700; margin: 18px 0 6px; color: #334155; }
+  .subtitle { font-size: 12px; color: #64748b; margin-bottom: 32px; }
+  .file-path {
+    display: inline-block;
+    background: #f1f5f9;
+    border: 1px solid #cbd5e1;
+    border-radius: 4px;
+    padding: 2px 8px;
+    font-family: 'SF Mono', 'Menlo', monospace;
+    font-size: 11px;
+    color: #475569;
+    margin-bottom: 10px;
+  }
+  pre {
+    background: #0f172a;
+    color: #e2e8f0;
+    padding: 16px 20px;
+    border-radius: 6px;
+    overflow-x: auto;
+    font-family: 'SF Mono', 'Menlo', 'Courier New', monospace;
+    font-size: 11.5px;
+    line-height: 1.6;
+    margin: 8px 0 16px;
+    page-break-inside: avoid;
+  }
+  .comment { color: #94a3b8; }
+  .keyword { color: #7dd3fc; }
+  .type    { color: #86efac; }
+  .string  { color: #fda4af; }
+  .number  { color: #fcd34d; }
+  .func    { color: #c4b5fd; }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    margin: 10px 0 16px;
+    font-size: 12px;
+  }
+  th { background: #1e40af; color: #fff; padding: 7px 12px; text-align: left; }
+  td { padding: 6px 12px; border-bottom: 1px solid #e2e8f0; }
+  tr:nth-child(even) td { background: #f8fafc; }
+  .desc-box {
+    background: #eff6ff;
+    border-left: 4px solid #3b82f6;
+    padding: 10px 14px;
+    margin: 10px 0 16px;
+    border-radius: 0 6px 6px 0;
+    font-size: 12px;
+    color: #1e3a8a;
+  }
+  .flow-box {
+    background: #0f172a;
+    color: #94a3b8;
+    padding: 16px 20px;
+    border-radius: 6px;
+    font-family: 'SF Mono', 'Menlo', monospace;
+    font-size: 11.5px;
+    line-height: 1.8;
+    margin: 8px 0 16px;
+    white-space: pre;
+  }
+  .flow-box .hl { color: #7dd3fc; font-weight: bold; }
+  .flow-box .arrow { color: #fcd34d; }
+  .toc { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 16px 24px; margin-bottom: 36px; }
+  .toc li { margin: 4px 0; font-size: 12px; color: #334155; list-style: none; padding-left: 12px; }
+  .toc li::before { content: "·  "; color: #94a3b8; }
+  .toc .section { font-weight: 700; color: #1e40af; font-size: 13px; list-style: none; padding-left: 0; margin-top: 8px; }
+  .toc .section::before { content: ""; }
+  hr.section-sep { border: none; border-top: 1px solid #e2e8f0; margin: 36px 0; }
+  @media print {
+    body { padding: 20px 30px; }
+    h2 { page-break-before: always; }
+    h2:first-of-type { page-break-before: avoid; }
+  }
+</style>
+</head>
+<body>
+
+<h1>Smart Insole v1 — 소스코드 전체 문서</h1>
+<div class="subtitle">ESP32 기반 스마트 인솔 · 보행 위상 분석 시스템 &nbsp;|&nbsp; 작성일: 2026-06-09</div>
+
+<!-- TOC -->
+<div class="toc">
+  <ul>
+    <li class="section">1. 시스템 전체 구조</li>
+    <li class="section">2. core/config.h — 핀 배치 및 전역 상수</li>
+    <li class="section">3. core/data_struct.h — 데이터 구조체</li>
+    <li class="section">4. sensors/fsr — FSR 압력 센서 (ADC)</li>
+    <li class="section">5. sensors/imu — IMU 자이로/가속도 (MPU6050)</li>
+    <li class="section">6. gait/gait_analyzer — 보행 위상 분석</li>
+    <li class="section">7. ble/ble_server — BLE 서버 (NimBLE)</li>
+    <li class="section">8. main.cpp — 진입점 및 FreeRTOS 태스크</li>
+  </ul>
+</div>
+
+<!-- ───────────────────────────────────────────── -->
+<h2>1. 시스템 전체 구조</h2>
+
+<div class="desc-box">
+ESP32에서 FSR 6채널(압력)과 MPU6050(자이로/가속도)을 50Hz로 수집하고,
+보행 위상(SWING → HEEL_STRIKE → FOOT_FLAT → TOE_OFF 등)을 실시간 판단하여
+BLE NOTIFY로 앱에 전송합니다.
+</div>
+
+<div class="flow-box"><span class="hl">Core 1</span> (50 Hz)                           <span class="hl">Core 0</span>
+┌─────────────────────────────┐       ┌──────────────────────┐
+│  SensorTask                 │       │  BleTask             │
+│                             │       │                      │
+│  FSRSensor::read()          │       │  xQueueReceive()     │
+│    └─ ADC 6ch, EMA 필터     │──────▶│  BleServer::send()   │
+│  IMUSensor::read()          │Queue  │    └─ BlePacket 32B  │──▶ 앱
+│    └─ I2C, MPU6050          │(깊이1)│       NOTIFY         │
+│  GaitAnalyzer::update()     │       └──────────────────────┘
+│    └─ 상태 머신             │
+└─────────────────────────────┘</div>
+
+<table>
+  <tr><th>모듈</th><th>역할</th><th>통신 방식</th></tr>
+  <tr><td>FSRSensor</td><td>압력 읽기, 캘리브레이션, EMA 필터</td><td>ADC1 (GPIO 32~39)</td></tr>
+  <tr><td>IMUSensor</td><td>자이로·가속도 읽기</td><td>I2C (SDA=21, SCL=22)</td></tr>
+  <tr><td>GaitAnalyzer</td><td>보행 위상 상태 머신</td><td>내부 계산</td></tr>
+  <tr><td>BleServer</td><td>BLE GATT 서버, 패킷 전송</td><td>NimBLE NOTIFY</td></tr>
+</table>
+
+<hr class="section-sep">
+
+<!-- ───────────────────────────────────────────── -->
+<h2>2. core/config.h — 핀 배치 및 전역 상수</h2>
+<div class="file-path">include/core/config.h</div>
+
+<pre><span class="comment">// ── 발 구분: 오른발='R', 왼발='L' ─────────────────────</span>
+<span class="keyword">#define</span> FOOT_SIDE       <span class="string">'L'</span>
+<span class="keyword">#define</span> BLE_DEVICE_NAME <span class="string">"SmartInsole-L"</span>
+
+<span class="comment">// ── FSR 핀 (ADC1 전용 — BLE 켜도 사용 가능) ───────────
+//  인덱스 규칙: [짝수]=안쪽(medial)  [홀수]=바깥쪽(lateral)
+//  순서:  [0][1]=앞꿈치  [2][3]=중간  [4][5]=뒷꿈치</span>
+<span class="keyword">constexpr</span> <span class="type">int</span> FSR_PINS[<span class="number">6</span>] = {<span class="number">32</span>, <span class="number">33</span>, <span class="number">34</span>, <span class="number">35</span>, <span class="number">36</span>, <span class="number">39</span>};
+<span class="keyword">constexpr</span> <span class="type">int</span> NUM_FSR        = <span class="number">6</span>;
+<span class="keyword">constexpr</span> <span class="type">int</span> FSR_SAMPLES    = <span class="number">10</span>;     <span class="comment">// 채널당 샘플 수 (노이즈 감소)</span>
+<span class="keyword">constexpr</span> <span class="type">int</span> FSR_ADC_MAX    = <span class="number">4095</span>;   <span class="comment">// 12비트 ADC</span>
+<span class="keyword">constexpr</span> <span class="type">float</span> FSR_VREF     = <span class="number">3.3f</span>;
+<span class="keyword">constexpr</span> <span class="type">int</span>   FSR_GND_THRESH    = <span class="number">2000</span>;  <span class="comment">// 접지 판정 임계값 (구역 합계)</span>
+<span class="keyword">constexpr</span> <span class="type">float</span> IMU_LIFTOFF_DPS  = <span class="number">30.0f</span>; <span class="comment">// 이지 판정 각속도 임계값</span>
+
+<span class="comment">// ── IMU (MPU6050) ─────────────────────────────────────</span>
+<span class="keyword">constexpr</span> <span class="type">int</span>     IMU_SDA_PIN = <span class="number">21</span>;
+<span class="keyword">constexpr</span> <span class="type">int</span>     IMU_SCL_PIN = <span class="number">22</span>;
+<span class="keyword">constexpr</span> <span class="type">uint8_t</span> IMU_ADDR    = <span class="number">0x68</span>;
+
+<span class="comment">// ── 샘플링 주기 & FreeRTOS ────────────────────────────</span>
+<span class="keyword">constexpr</span> <span class="type">int</span> SENSOR_HZ         = <span class="number">50</span>;
+<span class="keyword">constexpr</span> <span class="type">int</span> SENSOR_PERIOD_MS  = <span class="number">20</span>;   <span class="comment">// 1000ms / 50Hz</span>
+<span class="keyword">constexpr</span> <span class="type">int</span> SENSOR_TASK_CORE  = <span class="number">1</span>;   <span class="comment">// 센서는 Core 1</span>
+<span class="keyword">constexpr</span> <span class="type">int</span> BLE_TASK_CORE     = <span class="number">0</span>;   <span class="comment">// BLE 스택과 같은 Core 0</span></pre>
+
+<table>
+  <tr><th>상수</th><th>값</th><th>의미</th></tr>
+  <tr><td>FSR_ADC_MAX</td><td>4095</td><td>12비트 ADC 최댓값 (기본 10비트=1023보다 4배 세밀)</td></tr>
+  <tr><td>FSR_GND_THRESH</td><td>2000</td><td>구역 합계가 이 값 이상이면 접지로 판단</td></tr>
+  <tr><td>IMU_LIFTOFF_DPS</td><td>30 dps</td><td>각속도가 이 이상이면 발이 공중에 있다고 판단</td></tr>
+  <tr><td>SENSOR_HZ</td><td>50 Hz</td><td>센서 샘플링 주기 (20ms마다 1회)</td></tr>
+  <tr><td>SENSOR_TASK_CORE / BLE_TASK_CORE</td><td>1 / 0</td><td>ESP32 듀얼코어 분리 — 센서와 BLE 간섭 방지</td></tr>
+</table>
+
+<hr class="section-sep">
+
+<!-- ───────────────────────────────────────────── -->
+<h2>3. core/data_struct.h — 데이터 구조체</h2>
+<div class="file-path">include/core/data_struct.h</div>
+
+<pre><span class="comment">// 보행 위상 열거형</span>
+<span class="keyword">enum class</span> <span class="type">GaitPhase</span> : <span class="type">uint8_t</span> {
+    SWING            = <span class="number">0</span>,  <span class="comment">// 공중 (스윙)</span>
+    HEEL_STRIKE      = <span class="number">1</span>,  <span class="comment">// 뒷꿈치 먼저 착지</span>
+    MID_STRIKE       = <span class="number">2</span>,  <span class="comment">// 중간발 먼저 착지</span>
+    FOREFOOT_STRIKE  = <span class="number">3</span>,  <span class="comment">// 앞꿈치 먼저 착지</span>
+    FOOT_FLAT        = <span class="number">4</span>,  <span class="comment">// 발 전체 접지</span>
+    TOE_OFF          = <span class="number">5</span>,  <span class="comment">// 앞꿈치 이지</span>
+};
+
+<span class="keyword">struct</span> <span class="type">FSRReading</span> {
+    <span class="type">uint16_t</span> raw[<span class="number">6</span>];      <span class="comment">// ADC 값 0~4095</span>
+    <span class="type">float</span>    voltage[<span class="number">6</span>];  <span class="comment">// 실제 전압 (V)</span>
+    <span class="type">uint32_t</span> timestamp;
+};
+
+<span class="keyword">struct</span> <span class="type">IMUReading</span> {
+    <span class="type">float</span>    ay, az;      <span class="comment">// 가속도 (g)</span>
+    <span class="type">float</span>    gx, gy;      <span class="comment">// 각속도 (deg/s)</span>
+    <span class="type">uint32_t</span> timestamp;
+};
+
+<span class="keyword">struct</span> <span class="type">FootState</span> {
+    <span class="type">uint16_t</span>  toePressure, midPressure, heelPressure;  <span class="comment">// 구역 합계</span>
+    <span class="type">float</span>     toeRatio, midRatio, heelRatio;            <span class="comment">// 비율 0.0~1.0</span>
+    <span class="type">bool</span>      toeContact, midContact, heelContact;
+    <span class="type">GaitPhase</span> phase;
+    <span class="type">float</span>     impactG;  <span class="comment">// 착지 충격 강도 √(ay²+az²) [g]</span>
+    <span class="type">float</span>     wobble;   <span class="comment">// 각속도 표준편차 [dps] — 불안정성 지표</span>
+};
+
+<span class="comment">// BLE NOTIFY 전송 압축 패킷 (32 bytes)</span>
+<span class="keyword">struct</span> __attribute__((packed)) <span class="type">BlePacket</span> {
+    <span class="type">uint8_t</span>  foot;      <span class="comment">// 0=왼발, 1=오른발</span>
+    <span class="type">uint8_t</span>  seq;       <span class="comment">// 0~255 순환</span>
+    <span class="type">uint32_t</span> t;         <span class="comment">// millis()</span>
+    <span class="type">uint16_t</span> fsr[<span class="number">6</span>];    <span class="comment">// raw ADC</span>
+    <span class="type">int16_t</span>  ay, az;    <span class="comment">// accel × 1000 (mg)</span>
+    <span class="type">int16_t</span>  gx, gy;    <span class="comment">// gyro × 10 (0.1 dps)</span>
+    <span class="type">uint8_t</span>  phase;
+    <span class="type">uint8_t</span>  flags;     <span class="comment">// bit0=toe, bit1=mid, bit2=heel 접지</span>
+    <span class="type">uint16_t</span> impact;    <span class="comment">// impactG × 100</span>
+    <span class="type">uint16_t</span> wobble;    <span class="comment">// wobble × 10</span>
+};  <span class="comment">// 총 32 bytes</span></pre>
+
+<div class="desc-box">
+<strong>BlePacket이 float 대신 int를 쓰는 이유:</strong> BLE NOTIFY 패킷 크기를 최소화하기 위해 float(4B)를 int16(2B)으로 압축합니다.
+가속도는 ×1000(mg 단위), 각속도는 ×10(0.1 dps 단위)으로 정수 변환하므로 앱에서 역산할 때 다시 나누면 됩니다.
+</div>
+
+<hr class="section-sep">
+
+<!-- ───────────────────────────────────────────── -->
+<h2>4. sensors/fsr — FSR 압력 센서 (ADC)</h2>
+<div class="file-path">include/sensors/fsr.h &nbsp;·&nbsp; src/sensors/fsr.cpp</div>
+
+<h3>4-1. ADC 초기화 (begin)</h3>
+<pre><span class="keyword">void</span> <span class="func">FSRSensor::begin</span>() {
+    <span class="func">analogSetWidth</span>(<span class="number">12</span>);  <span class="comment">// 12비트: 0~4095 (기본 10비트=0~1023)</span>
+
+    <span class="keyword">for</span> (<span class="type">int</span> i = <span class="number">0</span>; i &lt; NUM_FSR; i++) {
+        <span class="func">pinMode</span>(FSR_PINS[i], INPUT);
+        <span class="comment">// ADC_11db: 측정 범위 0~3.3V (기본 ADC_0db는 0~1.1V만 측정)</span>
+        <span class="func">analogSetPinAttenuation</span>(FSR_PINS[i], ADC_11db);
+    }
+}</pre>
+
+<table>
+  <tr><th>설정</th><th>값</th><th>이유</th></tr>
+  <tr><td>analogSetWidth(12)</td><td>0~4095</td><td>기본 10비트(1023)보다 4배 세밀한 측정</td></tr>
+  <tr><td>ADC_11db</td><td>0~3.3V</td><td>기본(ADC_0db)은 0~1.1V만 커버 — FSR 전압이 3.3V까지 올라오므로 필수</td></tr>
+  <tr><td>ADC1 핀만 사용</td><td>GPIO 32~39</td><td>BLE 켜면 ADC2가 비활성화되는 ESP32 하드웨어 제약 우회</td></tr>
+</table>
+
+<h3>4-2. 한 채널 읽기 (readPin) — 3단계 노이즈 처리</h3>
+<pre><span class="type">uint16_t</span> <span class="func">FSRSensor::readPin</span>(<span class="type">uint8_t</span> idx) {
+    <span class="comment">// ESP32 내부 ADC 채널 전환 후 안정화 — 첫 샘플 버림</span>
+    <span class="func">analogRead</span>(FSR_PINS[idx]);
+
+    <span class="comment">// 10개 수집 후 정렬</span>
+    <span class="type">uint16_t</span> samples[FSR_SAMPLES];
+    <span class="keyword">for</span> (<span class="type">int</span> i = <span class="number">0</span>; i &lt; FSR_SAMPLES; i++) samples[i] = <span class="func">analogRead</span>(FSR_PINS[idx]);
+    <span class="comment">// 삽입 정렬 (샘플 수가 적어 충분히 빠름)</span>
+    ...
+
+    <span class="type">uint16_t</span> median = samples[FSR_SAMPLES / <span class="number">2</span>];
+
+    <span class="comment">// 중앙값 기준 ±300 이상 벗어난 샘플은 이상치로 제외 후 나머지 평균</span>
+    <span class="keyword">constexpr</span> <span class="type">uint16_t</span> OUTLIER_GATE = <span class="number">300</span>;
+    <span class="type">uint32_t</span> sum = <span class="number">0</span>, cnt = <span class="number">0</span>;
+    <span class="keyword">for</span> (<span class="type">int</span> i = <span class="number">0</span>; i &lt; FSR_SAMPLES; i++) {
+        <span class="keyword">if</span> (dev &lt;= OUTLIER_GATE) { sum += samples[i]; cnt++; }
+    }
+    <span class="keyword">return</span> cnt ? <span class="type">uint16_t</span>(sum / cnt) : median;
+}</pre>
+
+<table>
+  <tr><th>처리</th><th>목적</th></tr>
+  <tr><td>첫 샘플 버리기</td><td>ESP32 내부 ADC 채널 전환 후 이전 핀 전압 잔향 제거</td></tr>
+  <tr><td>10개 수집 + 정렬</td><td>단순 평균은 스파이크 1개에 끌려가므로 중앙값 기준 사용</td></tr>
+  <tr><td>OUTLIER_GATE=300</td><td>중앙값에서 300 이상 벗어난 튀는 샘플만 제외 후 나머지 평균</td></tr>
+</table>
+
+<h3>4-3. 전체 읽기 (read) — 4겹 후처리 필터</h3>
+<pre><span class="keyword">void</span> <span class="func">FSRSensor::read</span>(<span class="type">FSRReading</span>&amp; out) {
+    <span class="keyword">for</span> (<span class="type">int</span> i = <span class="number">0</span>; i &lt; NUM_FSR; i++) {
+        <span class="type">uint16_t</span> raw = <span class="func">readPin</span>(i);
+
+        <span class="comment">// [1] baseline 빼기 — 발 든 상태 전기 오프셋 제거</span>
+        <span class="type">uint16_t</span> val = (raw > _baseline[i]) ? (raw - _baseline[i]) : <span class="number">0</span>;
+
+        <span class="comment">// [2] 프레임 간 점프 제한 — 한 프레임(20ms) 내 400 이상 변화는 절반만 반영</span>
+        <span class="keyword">constexpr</span> <span class="type">float</span> JUMP_LIMIT = <span class="number">400.0f</span>;
+        <span class="type">float</span> diff = val - _ema[i];
+        <span class="keyword">if</span> (<span class="func">fabsf</span>(diff) > JUMP_LIMIT) val = <span class="type">uint16_t</span>(_ema[i] + diff * <span class="number">0.5f</span>);
+
+        <span class="comment">// [3] EMA 필터 (지수이동평균, alpha=0.3)</span>
+        <span class="keyword">constexpr</span> <span class="type">float</span> alpha = <span class="number">0.3f</span>;
+        _ema[i] = alpha * val + (<span class="number">1.0f</span> - alpha) * _ema[i];
+
+        <span class="comment">// [4] 노이즈 게이트 — 50 이하는 0으로 (잔류 잡음 제거)</span>
+        out.raw[i] = (_ema[i] > <span class="number">50</span>) ? <span class="type">uint16_t</span>(_ema[i]) : <span class="number">0</span>;
+        out.voltage[i] = out.raw[i] * (FSR_VREF / FSR_ADC_MAX);
+    }
+}</pre>
+
+<div class="flow-box"><span class="hl">readPin()</span> <span class="arrow">→</span> <span class="hl">baseline 빼기</span> <span class="arrow">→</span> <span class="hl">점프 제한</span> <span class="arrow">→</span> <span class="hl">EMA(α=0.3)</span> <span class="arrow">→</span> <span class="hl">노이즈 게이트</span> <span class="arrow">→</span> out.raw[]</div>
+
+<h3>4-4. 캘리브레이션 2단계</h3>
+<table>
+  <tr><th>단계</th><th>상태</th><th>목적</th><th>결과</th></tr>
+  <tr><td>calibrate()</td><td>발 든 상태 (3초)</td><td>전기 오프셋 측정</td><td>_baseline[6]</td></tr>
+  <tr><td>calibrateStanding()</td><td>편히 선 상태 (3초)</td><td>체중 분산 기준 임계값 계산</td><td>_zoneThresh[3] = 서있을 때의 35%</td></tr>
+</table>
+<div class="desc-box">
+임계값을 서있을 때의 <strong>35%</strong>로 잡는 이유: 보행 중 heel strike는 양발로 체중을 분산한 정적 상태보다
+구역당 압력이 낮으므로, 50%로 잡으면 접지 자체가 판정 안 됨. 결과는 ESP32 NVS(플래시)에 영구 저장.
+</div>
+
+<hr class="section-sep">
+
+<!-- ───────────────────────────────────────────── -->
+<h2>5. sensors/imu — MPU6050 자이로/가속도</h2>
+<div class="file-path">include/sensors/imu.h &nbsp;·&nbsp; src/sensors/imu.cpp</div>
+
+<h3>5-1. 초기화 (begin)</h3>
+<pre><span class="keyword">bool</span> <span class="func">IMUSensor::begin</span>() {
+    Wire.<span class="func">begin</span>(IMU_SDA_PIN, IMU_SCL_PIN);  <span class="comment">// I2C: SDA=21, SCL=22</span>
+    <span class="func">delay</span>(<span class="number">100</span>);
+
+    <span class="func">writeReg</span>(<span class="number">0x6B</span>, <span class="number">0x00</span>);  <span class="comment">// sleep 해제 (초기값이 sleep=1)</span>
+    <span class="func">writeReg</span>(<span class="number">0x1B</span>, <span class="number">0x00</span>);  <span class="comment">// 각속도 범위 ±250 dps (131 LSB/dps)</span>
+    <span class="func">writeReg</span>(<span class="number">0x1C</span>, <span class="number">0x00</span>);  <span class="comment">// 가속도 범위 ±2g (16384 LSB/g)</span>
+    <span class="func">writeReg</span>(<span class="number">0x19</span>, <span class="number">0x07</span>);  <span class="comment">// 샘플레이트 = 1kHz / (7+1) = 125Hz</span>
+
+    <span class="type">uint8_t</span> who = <span class="number">0</span>;
+    <span class="func">readRegs</span>(<span class="number">0x75</span>, <span class="number">1</span>, &amp;who);
+    <span class="keyword">return</span> (who == <span class="number">0x68</span>);  <span class="comment">// WHO_AM_I 확인</span>
+}</pre>
+
+<h3>5-2. 데이터 읽기 (read)</h3>
+<pre><span class="keyword">void</span> <span class="func">IMUSensor::read</span>(<span class="type">IMUReading</span>&amp; out) {
+    <span class="type">uint8_t</span> buf[<span class="number">14</span>];
+    <span class="comment">// 레지스터 0x3B부터 14바이트 연속 읽기: ACCEL(6) + TEMP(2) + GYRO(6)</span>
+    <span class="func">readRegs</span>(<span class="number">0x3B</span>, <span class="number">14</span>, buf);
+
+    <span class="comment">// ±2g 범위 감도: 16384 LSB/g</span>
+    out.ay = <span class="func">i16</span>(buf[<span class="number">2</span>], buf[<span class="number">3</span>]) / <span class="number">16384.0f</span>;
+    out.az = <span class="func">i16</span>(buf[<span class="number">4</span>], buf[<span class="number">5</span>]) / <span class="number">16384.0f</span>;
+
+    <span class="comment">// ±250 dps 범위 감도: 131 LSB/dps</span>
+    out.gx = <span class="func">i16</span>(buf[<span class="number">8</span>],  buf[<span class="number">9</span>])  / <span class="number">131.0f</span>;
+    out.gy = <span class="func">i16</span>(buf[<span class="number">10</span>], buf[<span class="number">11</span>]) / <span class="number">131.0f</span>;
+}</pre>
+
+<table>
+  <tr><th>레지스터</th><th>데이터</th><th>변환식</th></tr>
+  <tr><td>0x3B~0x40</td><td>가속도 ax, ay, az</td><td>÷ 16384 → g 단위 (ax는 미사용)</td></tr>
+  <tr><td>0x41~0x42</td><td>온도</td><td>미사용</td></tr>
+  <tr><td>0x43~0x48</td><td>각속도 gx, gy, gz</td><td>÷ 131 → dps 단위 (gz 미사용)</td></tr>
+</table>
+
+<hr class="section-sep">
+
+<!-- ───────────────────────────────────────────── -->
+<h2>6. gait/gait_analyzer — 보행 위상 분석</h2>
+<div class="file-path">include/gait/gait_analyzer.h &nbsp;·&nbsp; src/gait/gait_analyzer.cpp</div>
+
+<h3>6-1. 전체 처리 흐름</h3>
+<div class="flow-box">update() 호출 (50Hz)
+  │
+  ├─ <span class="hl">Step 0</span>: IMU 지표 계산
+  │    accelMag = √(ay²+az²)         → 착지 충격 강도 (축 무관)
+  │    wobble   = std(gy, 10프레임)  → 발목 불안정성
+  │
+  ├─ <span class="hl">Step 1</span>: 구역별 압력 합산
+  │    toe[0+1], mid[2+3], heel[4+5]
+  │    toeRatio / midRatio / heelRatio 계산
+  │
+  ├─ <span class="hl">Step 2</span>: 접지 판정 + 노이즈 필터
+  │    [필터1] IMU 공중 필터: |gy| > 30dps → 60ms 동안 FSR 무시
+  │    [필터2] 유령접촉 필터: 2프레임 연속 접촉만 인정
+  │
+  └─ <span class="hl">Step 3</span>: 보행 위상 상태 머신</div>
+
+<h3>6-2. Step 2 — 두 가지 노이즈 필터</h3>
+<pre><span class="comment">// [필터1] IMU 공중 필터</span>
+<span class="keyword">bool</span> spinningFast = <span class="func">fabsf</span>(imu.gy) > IMU_LIFTOFF_DPS || <span class="func">fabsf</span>(imu.gx) > IMU_LIFTOFF_DPS;
+<span class="keyword">if</span> (spinningFast) _airborneUntilMs = nowMs + <span class="number">60</span>;   <span class="comment">// 60ms 동안 FSR 무시</span>
+<span class="keyword">bool</span> airborne = (nowMs &lt; _airborneUntilMs);
+<span class="keyword">if</span> (airborne) out.toeContact = out.midContact = out.heelContact = <span class="keyword">false</span>;
+
+<span class="comment">// [필터2] 유령 접촉 필터 — 2프레임 연속 유지돼야 진짜 접촉</span>
+_toeStreak  = out.toeContact  ? <span class="func">min</span>(_toeStreak  + <span class="number">1</span>, CONFIRM_FRAMES) : <span class="number">0</span>;
+_midStreak  = out.midContact  ? <span class="func">min</span>(_midStreak  + <span class="number">1</span>, CONFIRM_FRAMES) : <span class="number">0</span>;
+_heelStreak = out.heelContact ? <span class="func">min</span>(_heelStreak + <span class="number">1</span>, CONFIRM_FRAMES) : <span class="number">0</span>;
+<span class="keyword">bool</span> cToe  = _toeStreak  >= CONFIRM_FRAMES;
+<span class="keyword">bool</span> cMid  = _midStreak  >= CONFIRM_FRAMES;
+<span class="keyword">bool</span> cHeel = _heelStreak >= CONFIRM_FRAMES;</pre>
+
+<h3>6-3. Step 3 — 보행 위상 상태 머신</h3>
+<pre><span class="keyword">switch</span> (_phase) {
+
+    <span class="keyword">case</span> GaitPhase::SWING: {
+        <span class="comment">// 1) 뒤꿈치 먼저 감지 → HEEL_STRIKE (가장 일반적)</span>
+        <span class="keyword">if</span> (_heelOnsetMs != <span class="number">0</span> && now - _heelOnsetMs >= <span class="number">5</span>) {
+            finish(GaitPhase::HEEL_STRIKE); <span class="keyword">break</span>;
+        }
+
+        <span class="comment">// 2) 뒤꿈치 유예 40ms — 살짝 늦게 감지될 수 있으므로 보류</span>
+        <span class="keyword">bool</span> inHeelGrace = (earliestOnset != <span class="number">0</span>) && (now - earliestOnset &lt; <span class="number">40</span>);
+
+        <span class="comment">// 3) toe vs mid 타이밍 차이 > 30ms → 먼저 닿은 쪽으로 확정</span>
+        <span class="keyword">long</span> diff = (<span class="keyword">long</span>)_toeOnsetMs - (<span class="keyword">long</span>)_midOnsetMs;
+        <span class="keyword">if</span> (<span class="func">labs</span>(diff) > <span class="number">30</span>) {
+            finish(diff &lt; <span class="number">0</span> ? GaitPhase::FOREFOOT_STRIKE : GaitPhase::MID_STRIKE);
+        } <span class="keyword">else</span> {
+            _landingPending = <span class="keyword">true</span>;  <span class="comment">// 애매 → 비율로 최종 확정</span>
+        }
+
+        <span class="comment">// 보류 상태: toeRatio > 0.45 → FOREFOOT_STRIKE, 아니면 MID_STRIKE</span>
+        <span class="keyword">if</span> (_landingPending && cToe && cMid) {
+            finish(out.toeRatio > <span class="number">0.45f</span> ? GaitPhase::FOREFOOT_STRIKE : GaitPhase::MID_STRIKE);
+        }
+        <span class="keyword">break</span>;
+    }
+
+    <span class="keyword">case</span> GaitPhase::HEEL_STRIKE:
+        <span class="keyword">if</span>      (cMid || cToe)   _phase = GaitPhase::FOOT_FLAT;
+        <span class="keyword">else if</span> (!anyContact)   _phase = GaitPhase::SWING;
+        <span class="keyword">break</span>;
+
+    <span class="keyword">case</span> GaitPhase::FOOT_FLAT: {
+        <span class="keyword">bool</span> toeOnly = cToe && !cMid && !cHeel;
+        <span class="keyword">if</span>      (toeOnly)       _phase = GaitPhase::TOE_OFF;
+        <span class="keyword">else if</span> (!anyContact)   _phase = GaitPhase::SWING;
+        <span class="keyword">break</span>;
+    }
+
+    <span class="keyword">case</span> GaitPhase::TOE_OFF:
+        <span class="keyword">if</span> (!anyContact) _phase = GaitPhase::SWING;
+        <span class="keyword">break</span>;
+}</pre>
+
+<table>
+  <tr><th>위상</th><th>의미</th><th>전이 조건</th></tr>
+  <tr><td>SWING</td><td>공중 (스윙)</td><td>착지 감지 → 아래 3가지 중 하나</td></tr>
+  <tr><td>HEEL_STRIKE</td><td>뒤꿈치 착지</td><td>mid/toe 추가 접촉 → FOOT_FLAT</td></tr>
+  <tr><td>MID_STRIKE</td><td>중간발 착지</td><td>toe/heel 추가 접촉 → FOOT_FLAT</td></tr>
+  <tr><td>FOREFOOT_STRIKE</td><td>앞꿈치 착지</td><td>mid/heel 추가 → FOOT_FLAT, toe만 → TOE_OFF</td></tr>
+  <tr><td>FOOT_FLAT</td><td>발 전체 접지</td><td>toe만 남으면 → TOE_OFF</td></tr>
+  <tr><td>TOE_OFF</td><td>앞꿈치 이지</td><td>완전 이탈 → SWING</td></tr>
+</table>
+
+<hr class="section-sep">
+
+<!-- ───────────────────────────────────────────── -->
+<h2>7. ble/ble_server — BLE GATT 서버</h2>
+<div class="file-path">include/ble/ble_server.h &nbsp;·&nbsp; src/ble/ble_server.cpp</div>
+
+<h3>7-1. 초기화 및 GATT 구성</h3>
+<pre><span class="keyword">void</span> <span class="func">BleServer::begin</span>(<span class="keyword">const</span> <span class="type">char</span>* name) {
+    NimBLEDevice::<span class="func">init</span>(name);
+    NimBLEDevice::<span class="func">setMTU</span>(<span class="number">64</span>);  <span class="comment">// BlePacket(32) + ATT 헤더(3) 충분히 수용</span>
+
+    NimBLEService* svc = srv-><span class="func">createService</span>(BLE_SVC_UUID);
+
+    <span class="comment">// DATA: 센서 프레임을 앱으로 push (NOTIFY)</span>
+    _dataChr = svc-><span class="func">createCharacteristic</span>(BLE_CHAR_DATA_UUID, NIMBLE_PROPERTY::NOTIFY);
+
+    <span class="comment">// CFG: 앱 → 디바이스 설정 (0x01 쓰면 재캘리브레이션 트리거)</span>
+    cfgChr = svc-><span class="func">createCharacteristic</span>(BLE_CHAR_CFG_UUID, NIMBLE_PROPERTY::WRITE);
+}</pre>
+
+<table>
+  <tr><th>Characteristic</th><th>속성</th><th>용도</th></tr>
+  <tr><td>BLE_CHAR_DATA_UUID</td><td>NOTIFY</td><td>32바이트 센서 패킷을 앱으로 50Hz 전송</td></tr>
+  <tr><td>BLE_CHAR_CFG_UUID</td><td>WRITE</td><td>앱 → 디바이스 명령 (0x01 = 재캘리브레이션)</td></tr>
+</table>
+
+<h3>7-2. 패킷 빌드 및 전송</h3>
+<pre><span class="keyword">void</span> <span class="func">BleServer::buildPacket</span>(<span class="keyword">const</span> <span class="type">SensorFrame</span>&amp; frame, <span class="type">BlePacket</span>&amp; pkt) <span class="keyword">const</span> {
+    pkt.foot = (frame.foot == <span class="string">'L'</span>) ? <span class="number">0</span> : <span class="number">1</span>;
+    <span class="keyword">for</span> (<span class="type">int</span> i = <span class="number">0</span>; i &lt; <span class="number">6</span>; i++) pkt.fsr[i] = frame.fsr.raw[i];
+
+    <span class="comment">// float → int16 압축 (BLE 대역폭 절약)</span>
+    pkt.ay = <span class="type">int16_t</span>(frame.imu.ay * <span class="number">1000.0f</span>);  <span class="comment">// mg 단위</span>
+    pkt.gz = <span class="type">int16_t</span>(frame.imu.gy * <span class="number">10.0f</span>);    <span class="comment">// 0.1 dps 단위</span>
+
+    pkt.flags = (frame.state.toeContact  ? <span class="number">0x01</span> : <span class="number">0</span>)
+              | (frame.state.midContact  ? <span class="number">0x02</span> : <span class="number">0</span>)
+              | (frame.state.heelContact ? <span class="number">0x04</span> : <span class="number">0</span>);
+
+    pkt.impact = <span class="type">uint16_t</span>(frame.state.impactG * <span class="number">100.0f</span>);
+    pkt.wobble = <span class="type">uint16_t</span>(frame.state.wobble  * <span class="number">10.0f</span>);
+}</pre>
+
+<hr class="section-sep">
+
+<!-- ───────────────────────────────────────────── -->
+<h2>8. main.cpp — 진입점 및 FreeRTOS 태스크</h2>
+<div class="file-path">src/main.cpp</div>
+
+<h3>8-1. setup() — 초기화 순서</h3>
+<pre><span class="keyword">void</span> <span class="func">setup</span>() {
+    <span class="comment">// brownout 감지 비활성화 (테스트용 — BLE 초기화 시 전류 스파이크 대응)</span>
+    WRITE_PERI_REG(RTC_CNTL_BROWN_OUT_REG, <span class="number">0</span>);
+
+    fsr.<span class="func">begin</span>();                    <span class="comment">// [1] ADC 초기화</span>
+    <span class="keyword">if</span> (fsr.<span class="func">loadCalibration</span>())      <span class="comment">// NVS에 저장된 캘리브레이션 로드</span>
+        gait.<span class="func">setZoneThresholds</span>(...);
+    <span class="keyword">else</span>
+        <span class="func">runCalibration</span>();            <span class="comment">// 최초 1회만 수행</span>
+
+    imu.<span class="func">begin</span>();                    <span class="comment">// [2] I2C MPU6050 초기화</span>
+    ble.<span class="func">begin</span>(BLE_DEVICE_NAME);    <span class="comment">// [3] BLE 광고 시작</span>
+
+    sensorQueue = <span class="func">xQueueCreate</span>(<span class="number">1</span>, <span class="keyword">sizeof</span>(SensorFrame)); <span class="comment">// 깊이 1</span>
+
+    <span class="func">xTaskCreatePinnedToCore</span>(sensorTask, ..., SENSOR_TASK_CORE); <span class="comment">// Core 1</span>
+    <span class="func">xTaskCreatePinnedToCore</span>(bleTask,    ..., BLE_TASK_CORE);    <span class="comment">// Core 0</span>
+}</pre>
+
+<h3>8-2. FreeRTOS 태스크 구조</h3>
+<pre><span class="comment">// SensorTask (Core 1, 50Hz)</span>
+<span class="keyword">static void</span> <span class="func">sensorTask</span>(<span class="keyword">void</span>*) {
+    <span class="keyword">for</span> (;;) {
+        fsr.<span class="func">read</span>(frame.fsr);
+        imu.<span class="func">read</span>(frame.imu);
+        gait.<span class="func">update</span>(frame.fsr, frame.imu, frame.state);
+
+        <span class="comment">// BleTask가 처리 중이면 이전 프레임을 덮어씀 (항상 최신 유지)</span>
+        <span class="func">xQueueOverwrite</span>(sensorQueue, &amp;frame);
+
+        <span class="func">vTaskDelayUntil</span>(&amp;lastWake, pdMS_TO_TICKS(SENSOR_PERIOD_MS));
+    }
+}
+
+<span class="comment">// BleTask (Core 0)</span>
+<span class="keyword">static void</span> <span class="func">bleTask</span>(<span class="keyword">void</span>*) {
+    <span class="keyword">for</span> (;;) {
+        <span class="keyword">if</span> (<span class="func">xQueueReceive</span>(sensorQueue, &amp;frame, pdMS_TO_TICKS(<span class="number">100</span>)))
+            ble.<span class="func">sendFrame</span>(frame);
+    }
+}</pre>
+
+<table>
+  <tr><th>설계 포인트</th><th>이유</th></tr>
+  <tr><td>큐 깊이 = 1 + xQueueOverwrite</td><td>BLE 전송이 늦어도 항상 최신 프레임만 전송 (지연 누적 방지)</td></tr>
+  <tr><td>SensorTask → Core 1</td><td>BLE 스택(Core 0)과 물리적으로 분리 → 타이밍 안정성</td></tr>
+  <tr><td>vTaskDelayUntil</td><td>처리 시간 변동에도 정확히 50Hz 유지 (vTaskDelay는 drift 발생)</td></tr>
+  <tr><td>loop()에서 vTaskDelay(MAX)</td><td>모든 작업이 태스크에 있으므로 Arduino loop 불필요 — CPU 낭비 없이 대기</td></tr>
+</table>
+
+</body>
+</html>
